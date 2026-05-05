@@ -1,6 +1,7 @@
 .calendar-container {
   height: 100%;
   padding: 24px;
+  width: 100%;
 }
 
 .calendar-container .fc {

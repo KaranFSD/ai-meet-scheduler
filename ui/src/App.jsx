@@ -6,6 +6,7 @@ import Register from './components/Auth/Register';
 import Dashboard from './components/Dashboard';
 import HomePage from './components/HomaPage';
 import './styles/global.css';
+import PageCalendar from './components/PageCalendar';
 
 function AppContent() {
   const { user, loading } = useAuth();
@@ -36,6 +37,10 @@ function AppContent() {
       <Route 
         path="/home" 
         element={user ? <HomePage /> : <Navigate to="/login" />} 
+      />
+      <Route 
+        path="/calendar" 
+        element={user ? <PageCalendar /> : <Navigate to="/login" />} 
       />
       <Route path="/" element={<Navigate to="/login" />} />
     </Routes>

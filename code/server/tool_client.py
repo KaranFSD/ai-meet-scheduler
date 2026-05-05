@@ -6,13 +6,13 @@ load_dotenv()
 
 MCP_URL = os.getenv("MCP_SERVER_URL", "http://localhost:8000")
 
-from main import CURRENT_JWT_TOKEN  # or same shared module
+CURRENT_JWT_TOKEN = [""] 
 
 def call_tool(tool_name: str, arguments: dict) -> dict:
     # Read the shared JWT
     if not CURRENT_JWT_TOKEN or not CURRENT_JWT_TOKEN[0]:
         return {"error": "JWT token not set"}
-
+    print("Using JWT token in call_tool:", CURRENT_JWT_TOKEN[0])  # Debug print to check JWT token value
     headers = {
         "Authorization": f"Bearer {CURRENT_JWT_TOKEN[0]}",
         "Content-Type": "application/json",

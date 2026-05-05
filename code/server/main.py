@@ -10,6 +10,7 @@ from bson.objectid import ObjectId
 import os
 # from model import CURRENT_JWT_TOKEN #base_agent
 from agent import run_agent
+import tool_client 
 ###########################################################################################################
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})  # Allow all origins for dev
@@ -33,8 +34,6 @@ db = client['meeting_app']
 users_collection = db['users']
 meetings_collection = db['meetings']
 
-CURRENT_JWT_TOKEN = [""]
-
 
 ###########################################################################################################
 
@@ -57,7 +56,7 @@ def token_required(f):
         except jwt.ExpiredSignatureError:
             return jsonify({'message': 'Token has expired!'}), 401
         except jwt.InvalidTokenError:
-            return jsonify({'message': 'Token is invalid!'}), 401
+            return jsonify({'message': 'Token is invalid!'}), 301
         
         return f(current_user, *args, **kwargs)
     return decorated
@@ -209,16 +208,223 @@ def update_meeting(current_user, meeting_id):
 
 ###########################################################################################################
 
-# Delete Meeting ✅
-@app.route('/api/meetings/<meeting_id>', methods=['DELETE'])
+# Get Meeting by ID ✅
+@app.route('/api/meetings/<meeting_id>', methods=['GET'])
 @token_required
-def delete_meeting(current_user, meeting_id):
-    result = meetings_collection.delete_one({'_id': ObjectId(meeting_id), 'user_id': current_user})
+def get_meeting(current_user, meeting_id):
+    try:
+        meeting = meetings_collection.find_one({'_id': ObjectId(meeting_id), 'user_id': current_user})
+        if not meeting:
+            return jsonify({'message': 'Meeting not found or unauthorized'}), 404
+        
+        meeting['_id'] = str(meeting['_id'])
+        meeting['start'] = meeting['start_time'].isoformat()
+        meeting['end'] = (meeting['start_time'] + timedelta(minutes=meeting.get('duration', 60))).isoformat()
+        
+        return jsonify({'meeting': meeting}), 200
+    except Exception as e:
+        return jsonify({'message': f'Error retrieving meeting: {str(e)}'}), 500
 
-    if result.deleted_count == 0:
-        return jsonify({'message': 'Meeting not found or unauthorized'}), 404
+###########################################################################################################
 
-    return jsonify({'message': 'Meeting deleted successfully'}), 200
+# Get Meetings by Date Range ✅
+@app.route('/api/meetings/range', methods=['GET'])
+@token_required
+def get_meetings_by_date_range(current_user):
+    try:
+        start_date = request.args.get('start_date')
+        end_date = request.args.get('end_date')
+        
+        if not start_date or not end_date:
+            return jsonify({'message': 'Missing start_date or end_date parameters'}), 400
+        
+        start_datetime = datetime.fromisoformat(start_date)
+        end_datetime = datetime.fromisoformat(end_date)
+        
+        meetings = list(meetings_collection.find({
+            'user_id': current_user,
+            'start_time': {
+                '$gte': start_datetime,
+                '$lte': end_datetime
+            }
+        }).sort('start_time', 1))
+        
+        for meeting in meetings:
+            meeting['_id'] = str(meeting['_id'])
+            meeting['start'] = meeting['start_time'].isoformat()
+            meeting['end'] = (meeting['start_time'] + timedelta(minutes=meeting.get('duration', 60))).isoformat()
+        
+        return jsonify({'meetings': meetings}), 200
+    except Exception as e:
+        return jsonify({'message': f'Error retrieving meetings: {str(e)}'}), 500
+
+###########################################################################################################
+
+# Get Upcoming Meetings ✅
+@app.route('/api/meetings/upcoming', methods=['GET'])
+@token_required
+def get_upcoming_meetings(current_user):
+    try:
+        limit = int(request.args.get('limit', 10))
+        now = datetime.now(timezone.utc)
+        
+        meetings = list(meetings_collection.find({
+            'user_id': current_user,
+            'start_time': {'$gte': now}
+        }).sort('start_time', 1).limit(limit))
+        
+        for meeting in meetings:
+            meeting['_id'] = str(meeting['_id'])
+            meeting['start'] = meeting['start_time'].isoformat()
+            meeting['end'] = (meeting['start_time'] + timedelta(minutes=meeting.get('duration', 60))).isoformat()
+        
+        return jsonify({'meetings': meetings}), 200
+    except Exception as e:
+        return jsonify({'message': f'Error retrieving upcoming meetings: {str(e)}'}), 500
+
+###########################################################################################################
+
+# Check Meeting Conflicts ✅
+@app.route('/api/meetings/conflicts', methods=['POST'])
+@token_required
+def check_meeting_conflicts(current_user):
+    try:
+        data = request.get_json()
+        if not data or not all(k in data for k in ['start_time', 'duration']):
+            return jsonify({'message': 'Missing required fields: start_time, duration'}), 400
+        
+        proposed_start = datetime.fromisoformat(data['start_time'])
+        proposed_end = proposed_start + timedelta(minutes=int(data['duration']))
+        
+        # Find overlapping meetings
+        conflicts = list(meetings_collection.find({
+            'user_id': current_user,
+            '$or': [
+                {
+                    'start_time': {'$lt': proposed_end},
+                    '$expr': {
+                        '$gt': [
+                            {'$add': ['$start_time', {'$multiply': ['$duration', 60000]}]},  # Convert minutes to milliseconds
+                            proposed_start
+                        ]
+                    }
+                }
+            ]
+        }))
+        
+        conflict_details = []
+        for conflict in conflicts:
+            conflict['_id'] = str(conflict['_id'])
+            conflict['start'] = conflict['start_time'].isoformat()
+            conflict['end'] = (conflict['start_time'] + timedelta(minutes=conflict.get('duration', 60))).isoformat()
+            conflict_details.append(conflict)
+        
+        return jsonify({
+            'has_conflicts': len(conflicts) > 0,
+            'conflicts': conflict_details
+        }), 200
+    except Exception as e:
+        return jsonify({'message': f'Error checking conflicts: {str(e)}'}), 500
+
+###########################################################################################################
+
+# Update Meeting Participants ✅
+@app.route('/api/meetings/<meeting_id>/participants', methods=['PUT'])
+@token_required
+def update_meeting_participants(current_user, meeting_id):
+    try:
+        data = request.get_json()
+        if not data or 'participants' not in data:
+            return jsonify({'message': 'Missing participants field'}), 400
+        
+        result = meetings_collection.update_one(
+            {'_id': ObjectId(meeting_id), 'user_id': current_user},
+            {'$set': {'participants': data['participants']}}
+        )
+        
+        if result.matched_count == 0:
+            return jsonify({'message': 'Meeting not found or unauthorized'}), 404
+        
+        return jsonify({'message': 'Participants updated successfully'}), 200
+    except Exception as e:
+        return jsonify({'message': f'Error updating participants: {str(e)}'}), 500
+
+###########################################################################################################
+
+# Add Meeting Notes ✅
+@app.route('/api/meetings/<meeting_id>/notes', methods=['POST'])
+@token_required
+def add_meeting_notes(current_user, meeting_id):
+    try:
+        data = request.get_json()
+        if not data or 'notes' not in data:
+            return jsonify({'message': 'Missing notes field'}), 400
+        
+        note = {
+            'content': data['notes'],
+            'created_at': datetime.now(timezone.utc),
+            'created_by': current_user
+        }
+        
+        result = meetings_collection.update_one(
+            {'_id': ObjectId(meeting_id), 'user_id': current_user},
+            {'$push': {'notes': note}}
+        )
+        
+        if result.matched_count == 0:
+            return jsonify({'message': 'Meeting not found or unauthorized'}), 404
+        
+        return jsonify({'message': 'Notes added successfully'}), 200
+    except Exception as e:
+        return jsonify({'message': f'Error adding notes: {str(e)}'}), 500
+
+###########################################################################################################
+
+# Get User Profile ✅
+@app.route('/api/user/profile', methods=['GET'])
+@token_required
+def get_user_profile(current_user):
+    try:
+        user = users_collection.find_one({'_id': ObjectId(current_user)})
+        if not user:
+            return jsonify({'message': 'User not found'}), 404
+        
+        # Remove sensitive data
+        user_data = {
+            'id': str(user['_id']),
+            'name': user['name'],
+            'email': user['email'],
+            'preferences': user.get('preferences', {}),
+            'created_at': user['created_at'].isoformat()
+        }
+        
+        return jsonify({'user': user_data}), 200
+    except Exception as e:
+        return jsonify({'message': f'Error retrieving profile: {str(e)}'}), 500
+
+###########################################################################################################
+
+# Update User Preferences ✅
+@app.route('/api/user/preferences', methods=['PUT'])
+@token_required
+def update_user_preferences(current_user):
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({'message': 'No preferences provided'}), 400
+        
+        # Update preferences (merge with existing)
+        result = users_collection.update_one(
+            {'_id': ObjectId(current_user)},
+            {'$set': {'preferences': data}}
+        )
+        
+        if result.matched_count == 0:
+            return jsonify({'message': 'User not found'}), 404
+        
+        return jsonify({'message': 'Preferences updated successfully'}), 200
+    except Exception as e:
+        return jsonify({'message': f'Error updating preferences: {str(e)}'}), 500
 
 ###########################################################################################################
 
@@ -242,8 +448,8 @@ def chat(current_user):
     jwt_token = token.split(" ")[1]
     print("Extracted JWT token:", jwt_token)
     try:
-        # global CURRENT_JWT_TOKEN
-        CURRENT_JWT_TOKEN[0] = jwt_token
+        # Set the JWT token in tool_client so it can be used for MCP server calls
+        tool_client.CURRENT_JWT_TOKEN[0] = jwt_token
         
         user_message = data['message']
 
@@ -251,7 +457,8 @@ def chat(current_user):
         content = response #.get('output', 'Sorry, I encountered an error processing your request.')
         
         # Check if action was performed (for React to refresh meetings)
-        action_performed = 'action' in str(response).lower()
+        action_performed = True
+        # action_performed = 'successfully' in str(response).lower()
         
         return jsonify({
             'response': content,

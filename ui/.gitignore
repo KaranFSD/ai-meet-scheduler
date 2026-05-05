@@ -23,3 +23,6 @@ dist-ssr
 *.sln
 *.sw?
 .env
+code/server/.env
+code/server/__pycache__/
+code/server/venv/

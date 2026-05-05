@@ -43,7 +43,7 @@ const Dashboard = () => {
 
   return (
     <div className="dashboard">
-      <Sidebar user={user} logout={logout} />
+      {/* <Sidebar user={user} logout={logout} /> */}
       <div className="main-content">
         <Topbar user={user} />
         <div className="dashboard-content">

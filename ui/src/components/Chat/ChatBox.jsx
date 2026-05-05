@@ -37,7 +37,7 @@ const ChatBox = ({ meetings, onMeetingsUpdate, selectedDate }) => {
         },
         body: JSON.stringify({
           message: input,
-          context: { meetings, selectedDate: selectedDate.toISOString() }
+          context: { meetings, selectedDate: selectedDate?.toISOString() }
         })
       });
 
@@ -50,6 +50,7 @@ const ChatBox = ({ meetings, onMeetingsUpdate, selectedDate }) => {
         onMeetingsUpdate();
       }
     } catch (error) {
+      console.error('Error communicating with AI:', error);
       const errorMessage = { text: 'Sorry, I encountered an error. Please try again.', isUser: false };
       setMessages(prev => [...prev, errorMessage]);
     } finally {
